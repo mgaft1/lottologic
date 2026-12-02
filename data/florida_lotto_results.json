@@ -5,7 +5,7 @@
     "https://www.lottonumbers.com/florida-lotto/numbers/2026"
   ],
   "validation": "published only when two independent sources agree",
-  "updated_at": "2026-11-26T17:11:00+00:00",
+  "updated_at": "2026-12-02T03:17:45+00:00",
   "draws": [
     {
       "draw_date": "2026-07-01",
@@ -393,6 +393,15 @@
       "n4": 24,
       "n5": 31,
       "n6": 41
+    },
+    {
+      "draw_date": "2026-11-28",
+      "n1": 1,
+      "n2": 23,
+      "n3": 46,
+      "n4": 47,
+      "n5": 49,
+      "n6": 52
     }
   ]
 }

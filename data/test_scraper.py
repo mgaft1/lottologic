@@ -5,10 +5,52 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "files"))
 
 from scraper import (
+    _fetch_ca_latest_draws,
     _load_ca_published_draws,
     _load_fl_published_draws,
     parse_florida_official_pdf,
 )
+
+
+def _ca_draw(draw_date, numbers):
+    return {
+        "draw_date": draw_date,
+        **{f"n{i}": number for i, number in enumerate(numbers, start=1)},
+    }
+
+
+def test_ca_newer_official_draw_supplements_published_history(monkeypatch):
+    published = [
+        _ca_draw("2026-12-02", [2, 9, 18, 31, 42, 7]),
+        _ca_draw("2026-12-05", [3, 11, 19, 35, 44, 12]),
+    ]
+    official = _ca_draw("2026-12-09", [1, 12, 25, 32, 43, 10])
+    monkeypatch.setattr("scraper._load_ca_published_draws", lambda _year: published)
+    monkeypatch.setattr("scraper._fetch", lambda _url: "official page")
+    monkeypatch.setattr("scraper.parse_calottery_ca_latest", lambda _html: [official])
+
+    assert _fetch_ca_latest_draws() == [*published, official]
+
+
+def test_ca_published_history_is_safe_fallback_when_official_fetch_fails(monkeypatch):
+    published = [
+        _ca_draw("2026-12-02", [2, 9, 18, 31, 42, 7]),
+        _ca_draw("2026-12-05", [3, 11, 19, 35, 44, 12]),
+    ]
+    monkeypatch.setattr("scraper._load_ca_published_draws", lambda _year: published)
+    monkeypatch.setattr("scraper._fetch", lambda _url: None)
+
+    assert _fetch_ca_latest_draws() == published
+
+
+def test_ca_older_official_draw_does_not_replace_verified_snapshot(monkeypatch):
+    published = [_ca_draw("2026-12-05", [3, 11, 19, 35, 44, 12])]
+    older = _ca_draw("2026-12-02", [1, 12, 25, 32, 43, 10])
+    monkeypatch.setattr("scraper._load_ca_published_draws", lambda _year: published)
+    monkeypatch.setattr("scraper._fetch", lambda _url: "official page")
+    monkeypatch.setattr("scraper.parse_calottery_ca_latest", lambda _html: [older])
+
+    assert _fetch_ca_latest_draws() == published
 
 
 def test_parse_florida_official_pdf_ignores_double_play(monkeypatch):
@@ -55,13 +97,13 @@ def test_load_fl_published_draws():
     draws = _load_fl_published_draws(2026)
 
     assert draws[-1] == {
-        "draw_date": "2026-10-24",
-        "n1": 2,
-        "n2": 12,
-        "n3": 13,
-        "n4": 25,
-        "n5": 36,
-        "n6": 52,
+        "draw_date": "2026-12-05",
+        "n1": 5,
+        "n2": 17,
+        "n3": 18,
+        "n4": 24,
+        "n5": 30,
+        "n6": 35,
     }
 
 
@@ -69,11 +111,11 @@ def test_load_ca_published_draws():
     draws = _load_ca_published_draws(2026)
 
     assert draws[-1] == {
-        "draw_date": "2026-10-24",
-        "n1": 1,
-        "n2": 2,
-        "n3": 24,
-        "n4": 31,
-        "n5": 34,
-        "n6": 17,
+        "draw_date": "2026-12-05",
+        "n1": 13,
+        "n2": 15,
+        "n3": 32,
+        "n4": 40,
+        "n5": 43,
+        "n6": 5,
     }

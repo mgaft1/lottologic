@@ -390,17 +390,35 @@ def parse_calottery_ca_latest(html: str) -> list[dict]:
 
 def _fetch_ca_latest_draws() -> list[dict]:
     published = _load_ca_published_draws(datetime.now().year)
+    html = _fetch('https://www.calottery.com/en/draw-games/superlotto-plus')
+    official = parse_calottery_ca_latest(html) if html else []
+
     if published:
         logger.info("CA published snapshot succeeded with %d draw(s)", len(published))
-        return published
+        merged = {draw["draw_date"]: draw for draw in published}
+        latest_published = max(merged)
+        newer_official = [
+            draw for draw in official
+            if draw.get("draw_date", "") > latest_published
+        ]
+        for draw in newer_official:
+            merged[draw["draw_date"]] = draw
+        if newer_official:
+            logger.info(
+                "CA official latest source supplemented snapshot with %d newer draw(s)",
+                len(newer_official),
+            )
+        elif official:
+            logger.info("CA official latest source was not newer than published snapshot")
+        else:
+            logger.info("CA official latest source returned no draws; using published snapshot")
+        return sorted(merged.values(), key=lambda row: row["draw_date"])
 
-    html = _fetch('https://www.calottery.com/en/draw-games/superlotto-plus')
-    draws = parse_calottery_ca_latest(html) if html else []
-    if draws:
+    if official:
         logger.info("CA official latest source succeeded")
     else:
         logger.info("CA official latest source returned no draws")
-    return draws
+    return official
 
 
 def parse_lottery_net_mm(html: str) -> list[dict]:

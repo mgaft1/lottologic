@@ -38,7 +38,7 @@ import time
 import json
 from pathlib import Path
 from urllib.parse import urlparse
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 import requests
@@ -225,6 +225,34 @@ def _post_json(url: str, payload: str = "{}") -> Optional[dict]:
             time.sleep(min(THROTTLE_SECS, 1))
 
     logger.warning("POST failed %s after retries: %s", url, last_error)
+    return None
+
+
+def _get_json(
+    url: str,
+    params: Optional[dict] = None,
+    headers: Optional[dict] = None,
+):
+    """Fetch a JSON endpoint with isolated sessions and bounded retries."""
+    last_error = None
+    request_headers = dict(BROWSER_HEADERS)
+    request_headers.update(headers or {})
+    for attempt in range(1, 4):
+        try:
+            with requests.Session() as session:
+                session.trust_env = False
+                session.headers.update(request_headers)
+                resp = session.get(
+                    url,
+                    params=params,
+                    timeout=max(REQUEST_TIMEOUT, 20),
+                )
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as exc:
+            last_error = exc
+            logger.warning("JSON GET attempt %d/3 failed %s: %s", attempt, url, exc)
+    logger.warning("JSON GET failed %s after retries: %s", url, last_error)
     return None
 
 
@@ -759,6 +787,83 @@ def parse_florida_official_pdf(content: bytes, year: int) -> list[dict]:
     return sorted(draws.values(), key=lambda row: row["draw_date"])
 
 
+def parse_florida_official_api(payload, year: int) -> list[dict]:
+    """Validate base-game Florida Lotto rows returned by the official API."""
+    if not isinstance(payload, list):
+        return []
+
+    draws: dict[str, dict] = {}
+    required_types = {f"wn{i}" for i in range(1, 7)}
+    for row in payload:
+        if not isinstance(row, dict) or row.get("Id") != 3 or row.get("GameName") != "LOTTO":
+            continue
+        try:
+            draw_date = datetime.strptime(str(row["DrawDate"]), "%m/%d/%Y %I:%M:%S %p")
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        number_rows = row.get("DrawNumbers")
+        if not isinstance(number_rows, list) or len(number_rows) != 6:
+            continue
+        try:
+            by_type = {
+                str(number_row["NumberType"]): int(number_row["NumberPick"])
+                for number_row in number_rows
+                if isinstance(number_row, dict)
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+        if set(by_type) != required_types:
+            continue
+        numbers = [by_type[f"wn{i}"] for i in range(1, 7)]
+        if (
+            draw_date.year != year
+            or draw_date.weekday() not in {2, 5}
+            or numbers != sorted(numbers)
+            or len(set(numbers)) != 6
+            or any(number < 1 or number > 53 for number in numbers)
+        ):
+            continue
+        date_key = draw_date.strftime("%Y-%m-%d")
+        draws[date_key] = {
+            "draw_date": date_key,
+            **{f"n{i}": number for i, number in enumerate(numbers, start=1)},
+        }
+    return sorted(draws.values(), key=lambda row: row["draw_date"])
+
+
+def _fetch_fl_official_api_draws(year: int, start_date: Optional[str] = None) -> list[dict]:
+    """Fetch recent Florida Lotto results from the API used by the official site."""
+    today = datetime.now()
+    start = today - timedelta(days=45)
+    if start_date:
+        try:
+            start = datetime.strptime(start_date, "%Y-%m-%d")
+        except ValueError:
+            pass
+    start = max(start, datetime(year, 1, 1))
+    end = min(today, datetime(year, 12, 31))
+    if start > end:
+        return []
+
+    format_api_date = lambda value: value.strftime("%d-%b-%Y").lstrip("0").upper()
+    payload = _get_json(
+        "https://apim-website-prod-eastus.azure-api.net/drawgamesapp/searchgames",
+        params={
+            "id": 3,
+            "startDate": format_api_date(start),
+            "endDate": format_api_date(end),
+        },
+        headers={"x-partner": "web"},
+    )
+    draws = parse_florida_official_api(payload, year)
+    if draws:
+        logger.info("FL official API succeeded with %d draw(s)", len(draws))
+    else:
+        logger.info("FL official API returned no validated draws")
+    return draws
+
+
 def _load_fl_published_draws(year: int) -> list[dict]:
     """
     Load Florida results published by the scheduled GitHub updater.
@@ -844,7 +949,18 @@ def _fetch_fl_official_draws(year: int) -> list[dict]:
     published = _load_fl_published_draws(year)
     if published:
         logger.info("FL published snapshot succeeded with %d draw(s)", len(published))
-        return published
+        latest_published = published[-1]["draw_date"]
+        merged = {draw["draw_date"]: draw for draw in published}
+        official_recent = _fetch_fl_official_api_draws(year, latest_published)
+        for draw in official_recent:
+            if draw["draw_date"] > latest_published:
+                merged[draw["draw_date"]] = draw
+        if len(merged) > len(published):
+            logger.info(
+                "FL official API supplemented snapshot with %d newer draw(s)",
+                len(merged) - len(published),
+            )
+            return sorted(merged.values(), key=lambda row: row["draw_date"])
 
     # The files.floridalottery.com CDN rejects TLS handshakes from some Render
     # runtimes. The Florida Lottery publishes the same report from its legacy
@@ -863,9 +979,18 @@ def _fetch_fl_official_draws(year: int) -> list[dict]:
                 urlparse(url).hostname,
                 len(draws),
             )
-            return draws
+            if not published:
+                return draws
+            latest_published = published[-1]["draw_date"]
+            merged = {draw["draw_date"]: draw for draw in published}
+            for draw in draws:
+                if draw["draw_date"] > latest_published:
+                    merged[draw["draw_date"]] = draw
+            return sorted(merged.values(), key=lambda row: row["draw_date"])
         logger.info("FL official source %s returned no draws", urlparse(url).hostname)
-    return []
+    if published:
+        return published
+    return _fetch_fl_official_api_draws(year)
 
 
 def _fetch_fl_draws(year: int) -> list[dict]:

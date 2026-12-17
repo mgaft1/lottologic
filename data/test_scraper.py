@@ -6,8 +6,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "files"))
 
 from scraper import (
     _fetch_ca_latest_draws,
+    _fetch_fl_official_draws,
     _load_ca_published_draws,
     _load_fl_published_draws,
+    parse_florida_official_api,
     parse_florida_official_pdf,
 )
 
@@ -16,6 +18,25 @@ def _ca_draw(draw_date, numbers):
     return {
         "draw_date": draw_date,
         **{f"n{i}": number for i, number in enumerate(numbers, start=1)},
+    }
+
+
+def _fl_draw(draw_date, numbers):
+    return {
+        "draw_date": draw_date,
+        **{f"n{i}": number for i, number in enumerate(numbers, start=1)},
+    }
+
+
+def _fl_api_row(draw_date, numbers, game_id=3, game_name="LOTTO"):
+    return {
+        "Id": game_id,
+        "GameName": game_name,
+        "DrawDate": draw_date,
+        "DrawNumbers": [
+            {"NumberType": f"wn{i}", "NumberPick": number}
+            for i, number in enumerate(numbers, start=1)
+        ],
     }
 
 
@@ -93,6 +114,58 @@ def test_parse_florida_official_pdf_ignores_double_play(monkeypatch):
     ]
 
 
+def test_parse_florida_official_api_validates_base_game_rows():
+    valid = _fl_api_row("12/16/2026 12:00:00 AM", [24, 33, 36, 37, 42, 51])
+    double_play = _fl_api_row(
+        "12/16/2026 12:00:00 AM", [1, 2, 3, 4, 5, 6], game_id=150, game_name="LOTTO DP"
+    )
+    wrong_day = _fl_api_row("12/15/2026 12:00:00 AM", [1, 2, 3, 4, 5, 6])
+    out_of_range = _fl_api_row("12/12/2026 12:00:00 AM", [1, 2, 3, 4, 5, 54])
+
+    assert parse_florida_official_api(
+        [valid, double_play, wrong_day, out_of_range], 2026
+    ) == [_fl_draw("2026-12-16", [24, 33, 36, 37, 42, 51])]
+
+
+def test_fl_newer_official_draws_supplement_published_history(monkeypatch):
+    published = [_fl_draw("2026-12-05", [5, 17, 18, 24, 30, 35])]
+    official = [
+        published[0],
+        _fl_draw("2026-12-09", [3, 4, 8, 21, 22, 47]),
+        _fl_draw("2026-12-12", [3, 8, 13, 27, 29, 44]),
+        _fl_draw("2026-12-16", [24, 33, 36, 37, 42, 51]),
+    ]
+    monkeypatch.setattr("scraper._load_fl_published_draws", lambda _year: published)
+    monkeypatch.setattr(
+        "scraper._fetch_fl_official_api_draws", lambda _year, _start=None: official
+    )
+
+    assert _fetch_fl_official_draws(2026) == official
+
+
+def test_fl_published_history_is_safe_fallback_when_official_fetches_fail(monkeypatch):
+    published = [_fl_draw("2026-12-05", [5, 17, 18, 24, 30, 35])]
+    monkeypatch.setattr("scraper._load_fl_published_draws", lambda _year: published)
+    monkeypatch.setattr(
+        "scraper._fetch_fl_official_api_draws", lambda _year, _start=None: []
+    )
+    monkeypatch.setattr("scraper._fetch_bytes", lambda _url: None)
+
+    assert _fetch_fl_official_draws(2026) == published
+
+
+def test_fl_older_official_data_does_not_replace_newer_snapshot(monkeypatch):
+    published = [_fl_draw("2026-12-16", [24, 33, 36, 37, 42, 51])]
+    older = [_fl_draw("2026-12-12", [3, 8, 13, 27, 29, 44])]
+    monkeypatch.setattr("scraper._load_fl_published_draws", lambda _year: published)
+    monkeypatch.setattr(
+        "scraper._fetch_fl_official_api_draws", lambda _year, _start=None: older
+    )
+    monkeypatch.setattr("scraper._fetch_bytes", lambda _url: None)
+
+    assert _fetch_fl_official_draws(2026) == published
+
+
 def test_load_fl_published_draws():
     draws = _load_fl_published_draws(2026)
 
@@ -111,11 +184,11 @@ def test_load_ca_published_draws():
     draws = _load_ca_published_draws(2026)
 
     assert draws[-1] == {
-        "draw_date": "2026-12-05",
-        "n1": 13,
-        "n2": 15,
-        "n3": 32,
-        "n4": 40,
-        "n5": 43,
-        "n6": 5,
+        "draw_date": "2026-12-12",
+        "n1": 1,
+        "n2": 6,
+        "n3": 8,
+        "n4": 20,
+        "n5": 46,
+        "n6": 23,
     }

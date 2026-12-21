@@ -11,8 +11,10 @@ from pathlib import Path
 
 
 SOURCES = {
-    "lottery-post": "https://www.lotterypost.com/results/fl",
-    "lottery-valley": "https://www.lotteryvalley.com/florida/past-results",
+    "florida-official": (
+        "https://apim-website-prod-eastus.azure-api.net/"
+        "drawgamesapp/searchgames?id=3&startDate=1-JAN-{year}&endDate=31-DEC-{year}"
+    ),
     "lotto-numbers": "https://www.lottonumbers.com/florida-lotto/numbers/{year}",
 }
 
@@ -41,6 +43,7 @@ def _validated_draw(date_text: str, numbers: list[int], year: int) -> dict | Non
         "%a, %b %d, %Y",
         "%a, %b %d %Y",
         "%Y-%m-%d",
+        "%m/%d/%Y %I:%M:%S %p",
     ):
         try:
             draw_date = datetime.strptime(" ".join(date_text.split()), fmt)
@@ -161,7 +164,42 @@ def parse_lotto_numbers(page: str, year: int) -> list[dict]:
     return sorted(draws.values(), key=lambda row: row["draw_date"])
 
 
+def parse_florida_official(page: str, year: int) -> list[dict]:
+    """Parse strictly validated base LOTTO rows from Florida's official API."""
+    try:
+        payload = json.loads(page)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(payload, list):
+        return []
+
+    required_types = {f"wn{i}" for i in range(1, 7)}
+    draws: dict[str, dict] = {}
+    for row in payload:
+        if not isinstance(row, dict) or row.get("Id") != 3 or row.get("GameName") != "LOTTO":
+            continue
+        number_rows = row.get("DrawNumbers")
+        if not isinstance(number_rows, list) or len(number_rows) != 6:
+            continue
+        try:
+            by_type = {
+                str(number_row["NumberType"]): int(number_row["NumberPick"])
+                for number_row in number_rows
+                if isinstance(number_row, dict)
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+        if set(by_type) != required_types:
+            continue
+        numbers = [by_type[f"wn{i}"] for i in range(1, 7)]
+        draw = _validated_draw(str(row.get("DrawDate", "")), numbers, year)
+        if draw:
+            draws[draw["draw_date"]] = draw
+    return sorted(draws.values(), key=lambda row: row["draw_date"])
+
+
 PARSERS = {
+    "florida-official": parse_florida_official,
     "lottery-post": parse_lottery_post,
     "lottery-valley": parse_lottery_valley,
     "lotto-numbers": parse_lotto_numbers,
@@ -169,7 +207,11 @@ PARSERS = {
 
 
 def fetch_source(name: str, url: str, year: int) -> list[dict]:
-    request = urllib.request.Request(url, headers=HEADERS)
+    headers = dict(HEADERS)
+    if name == "florida-official":
+        headers["x-partner"] = "web"
+        headers["Accept"] = "application/json"
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             page = response.read().decode(
@@ -213,25 +255,12 @@ def load_existing(path: Path, year: int) -> dict[str, dict]:
     return draws
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--year", type=int, default=datetime.now().year)
-    args = parser.parse_args()
-
-    existing = load_existing(args.output, args.year)
+def merge_confirmed(
+    existing: dict[str, dict], source_draws: dict[str, list[dict]]
+) -> dict[str, dict]:
+    """Merge only results whose exact six numbers agree across two sources."""
     votes: dict[str, Counter[tuple[int, ...]]] = defaultdict(Counter)
-    source_count = 0
-
-    source_urls = {
-        name: url.format(year=args.year)
-        for name, url in SOURCES.items()
-    }
-    for name, url in source_urls.items():
-        draws = fetch_source(name, url, args.year)
-        if not draws:
-            continue
-        source_count += 1
+    for draws in source_draws.values():
         for row in draws:
             votes[row["draw_date"]][_row_numbers(row)] += 1
 
@@ -245,8 +274,31 @@ def main() -> None:
             "draw_date": draw_date,
             **{f"n{i}": number for i, number in enumerate(numbers, start=1)},
         }
+    return accepted
 
-    if source_count < 2:
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--year", type=int, default=datetime.now().year)
+    args = parser.parse_args()
+
+    existing = load_existing(args.output, args.year)
+    source_draws: dict[str, list[dict]] = {}
+
+    source_urls = {
+        name: url.format(year=args.year)
+        for name, url in SOURCES.items()
+    }
+    for name, url in source_urls.items():
+        draws = fetch_source(name, url, args.year)
+        if not draws:
+            continue
+        source_draws[name] = draws
+
+    accepted = merge_confirmed(existing, source_draws)
+
+    if len(source_draws) < 2:
         print("WARNING: fewer than two sources were available; existing snapshot preserved")
 
     draws = sorted(accepted.values(), key=lambda row: row["draw_date"])

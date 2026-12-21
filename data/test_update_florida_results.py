@@ -1,14 +1,68 @@
 from pathlib import Path
+import json
 import sys
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from update_florida_results import (
+    merge_confirmed,
+    parse_florida_official,
     parse_lottery_post,
     parse_lottery_valley,
     parse_lotto_numbers,
 )
+
+
+def _draw(draw_date, numbers):
+    return {
+        "draw_date": draw_date,
+        **{f"n{i}": number for i, number in enumerate(numbers, start=1)},
+    }
+
+
+def _official_row(draw_date, numbers, game_id=3, game_name="LOTTO"):
+    return {
+        "Id": game_id,
+        "GameName": game_name,
+        "DrawDate": f"{draw_date} 12:00:00 AM",
+        "DrawNumbers": [
+            {"NumberType": f"wn{i}", "NumberPick": number}
+            for i, number in enumerate(numbers, start=1)
+        ],
+    }
+
+
+def test_parse_florida_official_accepts_base_lotto_and_excludes_double_play():
+    payload = [
+        _official_row("12/19/2026", [4, 9, 39, 41, 43, 52]),
+        _official_row("12/19/2026", [1, 2, 3, 4, 5, 6], 150, "LOTTO DP"),
+        _official_row("12/18/2026", [1, 2, 3, 4, 5, 6]),
+        _official_row("12/16/2026", [24, 33, 36, 37, 42, 54]),
+    ]
+
+    assert parse_florida_official(json.dumps(payload), 2026) == [
+        _draw("2026-12-19", [4, 9, 39, 41, 43, 52])
+    ]
+
+
+def test_merge_confirmed_requires_exact_two_source_agreement():
+    existing = {"2026-12-05": _draw("2026-12-05", [5, 17, 18, 24, 30, 35])}
+    agreed = _draw("2026-12-19", [4, 9, 39, 41, 43, 52])
+    disputed = _draw("2026-12-16", [24, 33, 36, 37, 42, 51])
+    different = _draw("2026-12-16", [1, 2, 3, 4, 5, 6])
+
+    merged = merge_confirmed(
+        existing,
+        {
+            "florida-official": [agreed, disputed],
+            "lotto-numbers": [agreed, different],
+        },
+    )
+
+    assert merged["2026-12-05"] == existing["2026-12-05"]
+    assert merged["2026-12-19"] == agreed
+    assert "2026-12-16" not in merged
 
 
 def test_parse_lottery_post_uses_main_draw_not_double_play():

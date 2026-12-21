@@ -170,13 +170,13 @@ def test_load_fl_published_draws():
     draws = _load_fl_published_draws(2026)
 
     assert draws[-1] == {
-        "draw_date": "2026-12-05",
-        "n1": 5,
-        "n2": 17,
-        "n3": 18,
-        "n4": 24,
-        "n5": 30,
-        "n6": 35,
+        "draw_date": "2026-12-19",
+        "n1": 4,
+        "n2": 9,
+        "n3": 39,
+        "n4": 41,
+        "n5": 43,
+        "n6": 52,
     }
 
 
@@ -184,11 +184,11 @@ def test_load_ca_published_draws():
     draws = _load_ca_published_draws(2026)
 
     assert draws[-1] == {
-        "draw_date": "2026-12-12",
-        "n1": 1,
-        "n2": 6,
-        "n3": 8,
-        "n4": 20,
-        "n5": 46,
-        "n6": 23,
+        "draw_date": "2026-12-19",
+        "n1": 12,
+        "n2": 14,
+        "n3": 26,
+        "n4": 38,
+        "n5": 44,
+        "n6": 4,
     }

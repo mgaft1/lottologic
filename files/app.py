@@ -28,6 +28,7 @@ import db_forecast
 import db_selection
 import db_links
 import db_ticket_sim
+import taro_forecasts
 import selection
 import scraper
 import gap_engine
@@ -2117,6 +2118,9 @@ def _refresh_after_scrape_pass(summary: dict[str, int]) -> None:
         logger.warning("Selection refresh after scrape pass failed: %s", exc)
 
 
+taro_forecasts.register(app, login_required, is_draw_day, _refresh_after_scrape_pass)
+
+
 def initialize_runtime() -> None:
     global _runtime_initialized
     with _runtime_init_lock:
@@ -2172,6 +2176,7 @@ def initialize_runtime() -> None:
 
         db_links.init_links_schema()
         db_ticket_sim.init_ticket_schema()
+        taro_forecasts.start(is_draw_day, _refresh_after_scrape_pass)
         trigger_ticket_cleanup_async(force=True)
 
         # Run the scraper on Render too so the persistent database does not

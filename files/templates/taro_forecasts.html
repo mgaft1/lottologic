@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ games[game][0] }} · Tarot Forecasts | LottoLogic</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='taro_forecasts.css') }}">
+</head>
+<body>
+<nav><a class="brand" href="/home">LottoLogic</a><a href="/home">Home</a><a href="/">Lotto Viewer</a>
+<a href="/gaps">Time Gaps</a><a href="/tickets">Predictions</a>{% if saved %}<a href="/saved-tickets">Saved Tickets</a>{% endif %}
+<a href="/links">Links</a><a href="/taro">Taro Cards</a><a aria-current="page" href="/taro-forecasts">Tarot Forecasts</a>
+<a href="/numerology">Numerology</a><a class="exit" href="/logout">Sign out</a></nav>
+<main>
+<h1>Tarot Forecasts</h1>
+<p>Three cards per number, scored locally. Ratings describe symbolism and do not change the odds.</p>
+<div class="tabs">{% for code,rule in games.items() %}<a href="?game={{code}}" {% if game==code %}aria-current="page"{% endif %}>{{rule[0]}}</a>{% endfor %}</div>
+{% set rule=games[game] %}
+<section class="controls">
+<div><small>Next drawing &nbsp; / &nbsp; {{rule[0]}}</small><h2>{{draw.strftime('%a, %b %d, %Y · %I:%M %p %Z')}}</h2>
+<p>{{rule[2]}} of {{rule[1]}} main numbers{% if rule[3] %} · {{rule[4]}} 1–{{rule[3]}}{% endif %} · {{rule[1]+rule[3]}} readings</p></div>
+<form method="post" action="?game={{game}}">
+<input type="hidden" name="token" value="{{token}}"><input type="hidden" name="day" value="{{day}}">
+{% if records and records[0].Day==day %}<a class="primary" href="?game={{game}}&day={{day}}">View saved forecast</a>
+{% else %}<button class="primary" name="action" value="run">Run Forecast</button>{% endif %}
+<button role="switch" aria-checked="{{'true' if schedule.Enabled else 'false'}}" name="action" value="{{'disable' if schedule.Enabled else 'enable'}}"><i></i>Automatic forecasts · {{'On' if schedule.Enabled else 'Off'}}</button>
+</form>
+{% if schedule.Enabled %}<p>Runs at noon on drawing days in the game’s time zone while the server is running.</p>{% endif %}
+{% if error or schedule.Error %}<p role="alert">{{error or schedule.Error}}</p>{% endif %}
+</section>
+<section>
+<div class="row"><h2>Historical results</h2>
+{% if current %}
+<form method="get"><input type="hidden" name="game" value="{{game}}">
+<select name="day" aria-label="Drawing date" onchange="this.form.submit()">{% for r in records %}
+<option value="{{r.Day}}" {% if r.Day==current.Day %}selected{% endif %}>{{r.Day}} · {{'Matched' if r.Numbers else 'Awaiting results' if now>=r.Deadline else 'Saved'}}</option>{% endfor %}</select>
+<a class="export" href="?game={{game}}&day={{current.Day}}&export=xlsx">Export to Excel ↓</a></form>
+{% endif %}</div>
+{% if not current %}<div class="empty"><strong>No saved forecasts for {{rule[0]}} yet</strong>
+<p>Run Forecast to save one spread per number for {{day}}. The same drawing cannot be rerolled.</p></div>
+{% else %}
+<div class="row tools"><p>{{current.Day}} · {{method}} · {% if current.Numbers %}★ Winning numbers{% elif now>=current.Deadline %}Awaiting drawing results{% else %}Saved before the drawing{% endif %}</p>
+<label>Minimum rating <select id="minimum">{% for level in range(1,6) %}<option value="{{level}}">{{labels[level]}} Yes</option>{% endfor %}</select></label></div>
+<div class="grid">
+{% for group in pools %}
+<article>
+<h3>{{group.title}} <span>{{group.positive|length}} of {{group['items']|length}} positive</span></h3>
+{% if group.wins %}<p>Drawn · {{group.wins|join(' · ')}} &nbsp; | &nbsp; {{group.actual}} positive vs {{'%.2f'|format(group.expected)}} expected</p>{% endif %}
+{% for level in range(5,0,-1) %}
+<div class="band" data-level="{{level}}"><b>{{labels[level]}} Yes</b><div>
+{% for item in group.positive if item.level==level %}
+<button class="ball {{'winner' if item.hit}}" data-id="{{group.pool}}{{item.n}}" title="{{item.label}} · {{'%+.1f'|format(item.total/10)}}">{{item.n}}{{'★' if item.hit}}</button>
+{% else %}<span>—</span>{% endfor %}</div></div>
+{% endfor %}
+<details><summary>All {{group['items']|length}} numbers</summary>
+<div class="all">{% for item in group['items'] %}<button class="ball {{'winner' if item.hit}} {{'no' if item.level<0 else 'neutral' if item.level==0}}" data-id="{{group.pool}}{{item.n}}" title="{{item.label}}">{{item.n}}{{'★' if item.hit}}</button>{% endfor %}</div>
+</details></article>
+{% endfor %}
+</div>
+<p>Choose a number to inspect the calculation. The Excel file includes all readings.</p>
+{% endif %}
+</section>
+<section><h2>Historical performance</h2>
+<p>{{completed}} matched drawing{{'' if completed==1 else 's'}} · {{method}} · All positive ratings</p>
+{% if stats %}<div class="grid">{% for pool,s in stats.items() %}<article>
+<h3>{{pool}}</h3><p>{{s.actual}} of {{s.drawn}} winners rated positive · {{'%.1f'|format(100*s.actual/s.drawn)}}%</p>
+<svg viewBox="0 0 300 82" role="img" aria-label="Cumulative actual and expected positive matches in drawing order">{% for line in s.lines %}
+<polyline fill="none" stroke="{{'#175cff' if loop.first else '#087759'}}" stroke-dasharray="{{'none' if loop.first else '5 3'}}" stroke-width="2" points="{{line}}"/>{% endfor %}</svg>
+<b class="blue">━ {{s.actual}} actual</b> &nbsp; <b class="green">┄ {{'%.2f'|format(s.expected)}} expected</b></article>{% endfor %}</div>
+{% else %}<p>After the draw, this section compares positive matches with the number expected by chance.</p>{% endif %}
+</section>
+<dialog id="detail"><form method="dialog"><button>Close</button></form><h2 id="heading"></h2><p id="question"></p><div id="calculation"></div><h3 id="answer"></h3></dialog>
+</main>
+<script>
+const groups={{pools|tojson}}, positions={{positions|list|tojson}}, weights={{weights|list|tojson}};
+const byId=id=>document.getElementById(id);
+byId('minimum')?.addEventListener('change',event=>{
+ document.querySelectorAll('.band').forEach(row=>row.hidden=Number(row.dataset.level)<Number(event.target.value));
+});
+document.querySelectorAll('.ball').forEach(button=>button.onclick=()=>{
+ const r=groups.flatMap(g=>g.items).find(x=>x.pool+x.n===button.dataset.id);
+ byId('heading').textContent=r.pool+' number '+r.n+' · '+r.label;
+ byId('question').textContent=r.question;
+ byId('calculation').replaceChildren();
+ r.cards.forEach(([name,rev,v],i)=>{
+   const row=document.createElement('div');
+   row.className='calc';
+   const label=document.createElement('strong');
+   label.textContent=positions[i]+' · '+name+' ('+(rev?'reversed':'upright')+')';
+   row.append(label,document.createTextNode(v+' × '+weights[i]*10+'% = '+(v*weights[i]/10).toFixed(1)));
+   byId('calculation').append(row);
+ });
+ byId('answer').textContent='Weighted total '+(r.total/10).toFixed(1)+' · '+r.label;
+ byId('detail').showModal();
+});
+document.querySelector('button[value="run"]')?.addEventListener('click',e=>{e.currentTarget.textContent='Drawing cards…';});
+</script></body></html>

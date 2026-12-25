@@ -4,7 +4,7 @@
     "https://california.lottonumbers.com/superlotto-plus/past-numbers/2026"
   ],
   "validation": "published only when two independent sources agree",
-  "updated_at": "2026-12-20T12:50:59+00:00",
+  "updated_at": "2026-12-25T14:16:40+00:00",
   "draws": [
     {
       "draw_date": "2026-01-03",
@@ -914,6 +914,15 @@
       "n4": 38,
       "n5": 44,
       "n6": 4
+    },
+    {
+      "draw_date": "2026-12-23",
+      "n1": 9,
+      "n2": 19,
+      "n3": 21,
+      "n4": 32,
+      "n5": 33,
+      "n6": 3
     }
   ]
 }
